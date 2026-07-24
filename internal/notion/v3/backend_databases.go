@@ -60,14 +60,21 @@ func (b *Backend) requireCollection(ctx context.Context, id string) (*Collection
 	// itself — what a database row reports as its parent.id — which
 	// loadPageChunk cannot resolve (and may reject outright). Load the
 	// collection directly so that id round-trips into database get/query/schema.
-	if collection, err := b.collectionByID(ctx, id); err == nil && collection != nil {
+	collection, cErr := b.collectionByID(ctx, id)
+	if collection != nil {
 		return collection, RecordMap{}, nil
 	}
 
-	if lpErr != nil {
+	// Surface the most specific failure rather than masking it as not-found: the
+	// primary loadPageChunk error first, then a genuine collection-load error.
+	switch {
+	case lpErr != nil:
 		return nil, nil, lpErr
+	case cErr != nil:
+		return nil, nil, cErr
+	default:
+		return nil, nil, fmt.Errorf("Database not found: %s", id)
 	}
-	return nil, nil, fmt.Errorf("Database not found: %s", id)
 }
 
 // GetDatabase resolves a database's collection and returns its detail.
@@ -88,15 +95,9 @@ func (b *Backend) QueryDatabase(ctx context.Context, params notion.QueryDatabase
 		return empty, err
 	}
 
-	viewID := ""
-	if vids := blockViewIDs(rm, params.ID); len(vids) > 0 {
-		viewID = vids[0]
-	} else if vid, ok := rm.FirstCollectionViewID(); ok {
-		viewID = vid
-	} else if vid, err := b.viewForCollection(ctx, collection); err != nil {
+	viewID, err := b.resolveViewID(ctx, rm, params.ID, collection)
+	if err != nil {
 		return empty, err
-	} else {
-		viewID = vid
 	}
 	if viewID == "" {
 		return empty, fmt.Errorf("No view found for database: %s", params.ID)
@@ -106,10 +107,8 @@ func (b *Backend) QueryDatabase(ctx context.Context, params notion.QueryDatabase
 		CollectionID:     collection.ID,
 		CollectionViewID: viewID,
 		Limit:            orInt(params.Limit, 50),
-	}
-	if params.Filter != nil || params.Sort != nil {
-		qp.Filter = params.Filter
-		qp.Sort = params.Sort
+		Filter:           params.Filter,
+		Sort:             params.Sort,
 	}
 
 	result, err := b.Client.QueryCollection(ctx, qp)
@@ -136,4 +135,47 @@ func (b *Backend) GetDatabaseSchema(ctx context.Context, id string) (notion.Data
 		return notion.DatabaseSchema{}, err
 	}
 	return ToDatabaseSchema(collection, id), nil
+}
+
+// resolveViewID finds a collection_view id for a query: the queried block's own
+// views (when the id was a collection_view block), else any collection_view in
+// the record map, else — for a bare collection id, whose query record map holds
+// no views — the collection's parent block's first view. Returns "" (no error)
+// when none can be resolved.
+func (b *Backend) resolveViewID(ctx context.Context, rm RecordMap, id string, collection *Collection) (string, error) {
+	if vids := blockViewIDs(rm, id); len(vids) > 0 {
+		return vids[0], nil
+	}
+	if vid, ok := rm.FirstCollectionViewID(); ok {
+		return vid, nil
+	}
+	return b.viewForCollection(ctx, collection)
+}
+
+// viewForCollection resolves a collection_view id for a collection whose
+// view-bearing block was absent from the query's record map — the case where
+// the caller passed a bare collection id. It loads the collection's parent
+// block (the collection_view_page for a full-page database) and returns its
+// first view. Returns "" (no error) when no view can be resolved.
+func (b *Backend) viewForCollection(ctx context.Context, collection *Collection) (string, error) {
+	if collection == nil || collection.ParentTable != "block" || collection.ParentID == "" {
+		return "", nil
+	}
+	resp, err := b.Client.SyncRecordValues(ctx, []SyncRequest{{Pointer: SyncPointer{ID: collection.ParentID, Table: "block"}, Version: 0}})
+	if err != nil {
+		return "", err
+	}
+	if vids := blockViewIDs(resp.RecordMap, collection.ParentID); len(vids) > 0 {
+		return vids[0], nil
+	}
+	return "", nil
+}
+
+// blockViewIDs reads a block's view_ids (set on collection_view blocks).
+func blockViewIDs(rm RecordMap, id string) []string {
+	block, ok := rm.GetBlock(id)
+	if !ok {
+		return nil
+	}
+	return block.ViewIDs
 }

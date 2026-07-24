@@ -123,14 +123,7 @@ func (b *Backend) resolveCollection(ctx context.Context, pageID string, rm Recor
 		if existing, ok := rm.GetCollection(collectionID); ok {
 			return existing, nil
 		}
-		resp, err := b.Client.SyncRecordValues(ctx, []SyncRequest{{Pointer: SyncPointer{ID: collectionID, Table: "collection"}, Version: 0}})
-		if err != nil {
-			return nil, err
-		}
-		if collection, ok := resp.RecordMap.GetCollection(collectionID); ok {
-			return collection, nil
-		}
-		return nil, nil
+		return b.collectionByID(ctx, collectionID)
 	}
 
 	if collection, ok := rm.FirstCollection(); ok {
@@ -149,15 +142,6 @@ func blockCollectionID(rm RecordMap, id string) string {
 	return block.CollectionID
 }
 
-// blockViewIDs reads a block's view_ids (set on collection_view blocks).
-func blockViewIDs(rm RecordMap, id string) []string {
-	block, ok := rm.GetBlock(id)
-	if !ok {
-		return nil
-	}
-	return block.ViewIDs
-}
-
 // collectionByID loads a collection directly by its own id. A database row
 // reports its parent.id as the collection id, which differs from the
 // collection_view block id that database commands normally take; loading it
@@ -172,23 +156,4 @@ func (b *Backend) collectionByID(ctx context.Context, id string) (*Collection, e
 		return collection, nil
 	}
 	return nil, nil
-}
-
-// viewForCollection resolves a collection_view id for a collection whose
-// view-bearing block was absent from the query's record map — the case where
-// the caller passed a bare collection id. It loads the collection's parent
-// block (the collection_view_page for a full-page database) and returns its
-// first view. Returns "" (no error) when no view can be resolved.
-func (b *Backend) viewForCollection(ctx context.Context, collection *Collection) (string, error) {
-	if collection == nil || collection.ParentTable != "block" || collection.ParentID == "" {
-		return "", nil
-	}
-	resp, err := b.Client.SyncRecordValues(ctx, []SyncRequest{{Pointer: SyncPointer{ID: collection.ParentID, Table: "block"}, Version: 0}})
-	if err != nil {
-		return "", err
-	}
-	if vids := blockViewIDs(resp.RecordMap, collection.ParentID); len(vids) > 0 {
-		return vids[0], nil
-	}
-	return "", nil
 }
