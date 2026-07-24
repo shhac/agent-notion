@@ -265,6 +265,46 @@ func TestQueryCollectionEmptyShape(t *testing.T) {
 	}
 }
 
+func TestNormalizeQueryCollectionResult(t *testing.T) {
+	t.Run("reducer total wins over block count", func(t *testing.T) {
+		raw := json.RawMessage(`{"reducerResults":{"collection_group_results":{"blockIds":["row-1","row-2"],"total":57}}}`)
+		got, err := normalizeQueryCollectionResult(raw, RecordMap{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !reflect.DeepEqual(got.BlockIDs, []string{"row-1", "row-2"}) || got.Total != 57 {
+			t.Errorf("blockIDs=%#v total=%d, want [row-1 row-2]/57", got.BlockIDs, got.Total)
+		}
+	})
+
+	t.Run("flat fields preferred over reducer", func(t *testing.T) {
+		raw := json.RawMessage(`{"blockIds":["row-1"],"total":1,"reducerResults":{"collection_group_results":{"blockIds":["x"],"total":9}}}`)
+		got, err := normalizeQueryCollectionResult(raw, RecordMap{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !reflect.DeepEqual(got.BlockIDs, []string{"row-1"}) || got.Total != 1 {
+			t.Errorf("blockIDs=%#v total=%d, want [row-1]/1", got.BlockIDs, got.Total)
+		}
+	})
+
+	t.Run("empty result yields non-nil empty slice", func(t *testing.T) {
+		got, err := normalizeQueryCollectionResult(nil, RecordMap{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.BlockIDs == nil || len(got.BlockIDs) != 0 || got.Total != 0 {
+			t.Errorf("blockIDs=%#v total=%d, want non-nil empty/0", got.BlockIDs, got.Total)
+		}
+	})
+
+	t.Run("malformed result JSON errors", func(t *testing.T) {
+		if _, err := normalizeQueryCollectionResult(json.RawMessage(`{"blockIds":`), RecordMap{}); err == nil {
+			t.Error("expected an error for malformed result JSON")
+		}
+	})
+}
+
 // =============================================================================
 // search — request defaults
 // =============================================================================

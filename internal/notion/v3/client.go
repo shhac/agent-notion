@@ -394,14 +394,21 @@ func (c *Client) QueryCollection(ctx context.Context, p QueryCollectionParams) (
 	if err := c.post(ctx, "queryCollection", body, &raw, collectionTimeout, map[string]string{"x-notion-space-id": c.SpaceID}); err != nil {
 		return QueryCollectionResult{}, err
 	}
+	return normalizeQueryCollectionResult(raw.Result, raw.RecordMap)
+}
 
+// normalizeQueryCollectionResult reconciles the two queryCollection response
+// shapes — the flat `result.blockIds`/`total` and the nested
+// `reducerResults.collection_group_results` — into a single result, preferring
+// the flat fields and falling back to the reducer, then to the block count.
+func normalizeQueryCollectionResult(rawResult json.RawMessage, recordMap RecordMap) (QueryCollectionResult, error) {
 	var result struct {
 		BlockIDs       []string        `json:"blockIds"`
 		Total          *int            `json:"total"`
 		ReducerResults json.RawMessage `json:"reducerResults"`
 	}
-	if len(raw.Result) > 0 {
-		if err := json.Unmarshal(raw.Result, &result); err != nil {
+	if len(rawResult) > 0 {
+		if err := json.Unmarshal(rawResult, &result); err != nil {
 			return QueryCollectionResult{}, err
 		}
 	}
@@ -438,7 +445,7 @@ func (c *Client) QueryCollection(ctx context.Context, p QueryCollectionParams) (
 		BlockIDs:       blockIDs,
 		Total:          total,
 		ReducerResults: result.ReducerResults,
-		RecordMap:      raw.RecordMap,
+		RecordMap:      recordMap,
 	}, nil
 }
 
