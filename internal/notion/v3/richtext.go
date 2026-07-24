@@ -178,3 +178,61 @@ func (d Decoration) ObjectArg(i int) map[string]any {
 	m, _ := d.Args[i].(map[string]any)
 	return m
 }
+
+// AddDecorationToRange applies a decoration to a character range within a
+// RichText, splitting segments at range boundaries and preserving existing
+// decorations. Offsets are rune indices; the TS original used UTF-16 code
+// units, which differ only for text outside the BMP.
+func AddDecorationToRange(rt RichText, start, end int, d Decoration) (RichText, error) {
+	if start < 0 || end <= start {
+		return nil, fmt.Errorf("invalid range: [%d, %d)", start, end)
+	}
+
+	result := RichText{}
+	offset := 0
+
+	for _, seg := range rt {
+		runes := []rune(seg.Text)
+		segStart := offset
+		segEnd := offset + len(runes)
+
+		// No overlap with the target range — pass through unchanged.
+		if segEnd <= start || segStart >= end {
+			result = append(result, seg)
+			offset = segEnd
+			continue
+		}
+
+		overlapStart := max(segStart, start)
+		overlapEnd := min(segEnd, end)
+
+		// Before part keeps the original decorations, no new decoration.
+		if overlapStart > segStart {
+			before := string(runes[:overlapStart-segStart])
+			result = append(result, Segment{Text: before, Decorations: cloneDecorations(seg.Decorations)})
+		}
+
+		// Overlap part adds the new decoration alongside any existing ones.
+		overlap := string(runes[overlapStart-segStart : overlapEnd-segStart])
+		result = append(result, Segment{Text: overlap, Decorations: append(cloneDecorations(seg.Decorations), d)})
+
+		// After part keeps the original decorations, no new decoration.
+		if overlapEnd < segEnd {
+			after := string(runes[overlapEnd-segStart:])
+			result = append(result, Segment{Text: after, Decorations: cloneDecorations(seg.Decorations)})
+		}
+
+		offset = segEnd
+	}
+
+	return result, nil
+}
+
+func cloneDecorations(decs []Decoration) []Decoration {
+	if len(decs) == 0 {
+		return nil
+	}
+	out := make([]Decoration, len(decs))
+	copy(out, decs)
+	return out
+}
