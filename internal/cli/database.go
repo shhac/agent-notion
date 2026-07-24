@@ -168,5 +168,12 @@ PROPERTY TYPES: title, rich_text, number, select, multi_select, status, date, pe
   checkbox, url, email, phone_number, files, relation, formula, rollup, unique_id,
   created_time, last_edited_time, created_by, last_edited_by
 
-IDS: UUIDs (with or without dashes).
-PAGINATION: --limit <n> --cursor <cursor>`
+RESULT ORDER: with no --sort, rows come back in the view's own order (often manual),
+  NOT newest-first — a freshly-added row can sort last. --limit then silently drops
+  it, which reads like the row is missing. For "the latest N", always --sort on a
+  timestamp, e.g. --sort '[{"timestamp":"last_edited_time","direction":"descending"}]'.
+  Check the @pagination trailer (has_more/next_cursor) to tell truncation from "no more rows".
+
+IDS: UUIDs (with or without dashes). A page's parent.id (its database id) is accepted
+  here even when it differs from the id used to open the database view.
+PAGINATION: --limit <n> --cursor <cursor>; @pagination trailer reports has_more + next_cursor`

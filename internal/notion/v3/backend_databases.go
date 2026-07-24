@@ -45,18 +45,29 @@ func (b *Backend) ListDatabases(ctx context.Context, params notion.ListParams) (
 // failing with the shared not-found message. The record map is returned for
 // callers that also need view IDs.
 func (b *Backend) requireCollection(ctx context.Context, id string) (*Collection, RecordMap, error) {
-	resp, err := b.Client.LoadPageChunk(ctx, LoadPageChunkParams{PageID: id, Limit: 1})
-	if err != nil {
-		return nil, nil, err
+	resp, lpErr := b.Client.LoadPageChunk(ctx, LoadPageChunkParams{PageID: id, Limit: 1})
+	if lpErr == nil {
+		collection, err := b.resolveCollection(ctx, id, resp.RecordMap)
+		if err != nil {
+			return nil, nil, err
+		}
+		if collection != nil {
+			return collection, resp.RecordMap, nil
+		}
 	}
-	collection, err := b.resolveCollection(ctx, id, resp.RecordMap)
-	if err != nil {
-		return nil, nil, err
+
+	// The id did not resolve to a database block. It may be a collection id
+	// itself — what a database row reports as its parent.id — which
+	// loadPageChunk cannot resolve (and may reject outright). Load the
+	// collection directly so that id round-trips into database get/query/schema.
+	if collection, err := b.collectionByID(ctx, id); err == nil && collection != nil {
+		return collection, RecordMap{}, nil
 	}
-	if collection == nil {
-		return nil, nil, fmt.Errorf("Database not found: %s", id)
+
+	if lpErr != nil {
+		return nil, nil, lpErr
 	}
-	return collection, resp.RecordMap, nil
+	return nil, nil, fmt.Errorf("Database not found: %s", id)
 }
 
 // GetDatabase resolves a database's collection and returns its detail.
@@ -81,6 +92,10 @@ func (b *Backend) QueryDatabase(ctx context.Context, params notion.QueryDatabase
 	if vids := blockViewIDs(rm, params.ID); len(vids) > 0 {
 		viewID = vids[0]
 	} else if vid, ok := rm.FirstCollectionViewID(); ok {
+		viewID = vid
+	} else if vid, err := b.viewForCollection(ctx, collection); err != nil {
+		return empty, err
+	} else {
 		viewID = vid
 	}
 	if viewID == "" {

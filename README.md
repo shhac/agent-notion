@@ -65,6 +65,13 @@ agent-notion page get <page-id> --content          # with markdown content
 agent-notion database query <database-id>          # rows (one NDJSON record each)
 ```
 
+> With no `--sort`, `database query` returns rows in the view's own order (often
+> manual), **not** newest-first — a freshly-added row can sort last, so `--limit`
+> silently omits it. For "the latest N", sort on a timestamp:
+> `--sort '[{"timestamp":"last_edited_time","direction":"descending"}]'`, and watch
+> the `@pagination` trailer to tell truncation from the end of the rows. A row's
+> `parent.id` (its database id) is accepted directly by `database get`/`query`/`schema`.
+
 ### 4. Create and update
 
 ```bash
