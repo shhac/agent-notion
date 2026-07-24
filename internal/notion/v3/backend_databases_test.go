@@ -122,6 +122,84 @@ func TestBackendListDatabases(t *testing.T) {
 	}
 }
 
+// TestBackendDatabaseCollectionIDFallback covers the collection-id fallback's
+// error and edge branches — the production paths where loadPageChunk rejects a
+// bare collection id outright, and where the fallback itself fails.
+func TestBackendDatabaseCollectionIDFallback(t *testing.T) {
+	// The motivating path: loadPageChunk rejects the collection id (Notion 500s
+	// "Cannot find space id" for a non-page id), and the direct collection load
+	// then resolves it.
+	t.Run("get resolves after loadPageChunk errors", func(t *testing.T) {
+		s := mocknotion.New()
+		s.Handle("loadPageChunk", mocknotion.Response{Status: 500, Body: map[string]any{"message": "Cannot find space id"}})
+		s.HandleBody("syncRecordValuesMain", mocknotion.RecordMapBody(map[string]map[string]any{
+			"collection": {"col-1": collectionEntity("col-1", "Tasks", map[string]any{
+				"title": map[string]any{"name": "Name", "type": "title"},
+			})},
+		}))
+		b := newBackend(t, s)
+		res, err := b.GetDatabase(ctx(), "col-1")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if res.ID != "col-1" || res.Title != "Tasks" {
+			t.Errorf("res = %#v", res)
+		}
+	})
+
+	// loadPageChunk errored and the id is not a collection either: surface the
+	// original loadPageChunk error, not a generic not-found.
+	t.Run("surfaces loadPageChunk error when not a collection", func(t *testing.T) {
+		s := mocknotion.New()
+		s.Handle("loadPageChunk", mocknotion.Response{Status: 500, Body: map[string]any{"message": "Cannot find space id"}})
+		s.HandleBody("syncRecordValuesMain", mocknotion.RecordMapBody(map[string]map[string]any{}))
+		b := newBackend(t, s)
+		_, err := b.GetDatabase(ctx(), "bad-id")
+		if err == nil {
+			t.Fatal("expected error")
+		}
+		if strings.Contains(err.Error(), "not found") {
+			t.Errorf("want the original loadPageChunk error, got not-found: %v", err)
+		}
+	})
+
+	// loadPageChunk succeeds but resolves nothing, and the direct collection
+	// load then fails with a real error: surface it rather than masking it as
+	// not-found.
+	t.Run("surfaces collection-load error instead of masking as not-found", func(t *testing.T) {
+		s := mocknotion.New()
+		s.HandleBody("loadPageChunk", mocknotion.PageChunkBody(map[string]map[string]any{"block": {}}))
+		s.Handle("syncRecordValuesMain", mocknotion.Response{Status: 500, Body: map[string]any{"message": "backend unavailable"}})
+		b := newBackend(t, s)
+		_, err := b.GetDatabase(ctx(), "col-1")
+		if err == nil {
+			t.Fatal("expected error")
+		}
+		if strings.Contains(err.Error(), "not found") {
+			t.Errorf("want the surfaced collection-load error, got not-found: %v", err)
+		}
+	})
+
+	t.Run("schema accepts a collection id", func(t *testing.T) {
+		s := mocknotion.New()
+		s.HandleBody("loadPageChunk", mocknotion.PageChunkBody(map[string]map[string]any{"block": {}}))
+		s.HandleBody("syncRecordValuesMain", mocknotion.RecordMapBody(map[string]map[string]any{
+			"collection": {"col-1": collectionEntity("col-1", "Tasks", map[string]any{
+				"title": map[string]any{"name": "Name", "type": "title"},
+				"abc1":  map[string]any{"name": "Status", "type": "select"},
+			})},
+		}))
+		b := newBackend(t, s)
+		res, err := b.GetDatabaseSchema(ctx(), "col-1")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if res.ID != "col-1" || len(res.Properties) != 2 {
+			t.Errorf("res = %#v", res)
+		}
+	})
+}
+
 // =============================================================================
 // queryDatabase
 // =============================================================================
@@ -207,5 +285,43 @@ func TestBackendQueryDatabase(t *testing.T) {
 		query2 := lastBody(t, s, "queryCollection")["query2"].(map[string]any)
 		eq(t, query2["filter"], filter)
 		eq(t, query2["sort"], sort)
+	})
+
+	// A collection resolved from a bare id whose parent is not a block yields no
+	// view — the query fails cleanly rather than querying a wrong view.
+	t.Run("collection parent is not a block errors with no view", func(t *testing.T) {
+		s := mocknotion.New()
+		s.HandleBody("loadPageChunk", mocknotion.PageChunkBody(map[string]map[string]any{"block": {}}))
+		s.HandleBody("syncRecordValuesMain", mocknotion.RecordMapBody(map[string]map[string]any{
+			"collection": {"col-1": map[string]any{
+				"id": "col-1", "version": 1, "name": []any{[]any{"Tasks"}},
+				"schema":       map[string]any{"title": map[string]any{"name": "Name", "type": "title"}},
+				"parent_id":    "space-1",
+				"parent_table": "space",
+			}},
+		}))
+		b := newBackend(t, s)
+		if _, err := b.QueryDatabase(ctx(), notionQuery("col-1", nil, nil)); err == nil || !strings.Contains(err.Error(), "No view found") {
+			t.Errorf("err = %v", err)
+		}
+	})
+
+	// The collection's parent block exists but carries no view_ids — still no
+	// view resolvable.
+	t.Run("parent block without view ids errors with no view", func(t *testing.T) {
+		s := mocknotion.New()
+		s.HandleBody("loadPageChunk", mocknotion.PageChunkBody(map[string]map[string]any{"block": {}}))
+		s.Handle("syncRecordValuesMain",
+			mocknotion.Response{Body: mocknotion.RecordMapBody(map[string]map[string]any{
+				"collection": {"col-1": collectionEntity("col-1", "Tasks", map[string]any{"title": map[string]any{"name": "Name", "type": "title"}})},
+			})},
+			mocknotion.Response{Body: mocknotion.RecordMapBody(map[string]map[string]any{
+				"block": {"parent-1": mocknotion.BlockEntity("parent-1", "collection_view_page", map[string]any{"collection_id": "col-1"})},
+			})},
+		)
+		b := newBackend(t, s)
+		if _, err := b.QueryDatabase(ctx(), notionQuery("col-1", nil, nil)); err == nil || !strings.Contains(err.Error(), "No view found") {
+			t.Errorf("err = %v", err)
+		}
 	})
 }
