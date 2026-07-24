@@ -32,6 +32,22 @@ func (b *Backend) GetPage(ctx context.Context, id string) (notion.PageDetail, er
 	return ToPageDetail(block, schema), nil
 }
 
+// mergeSchemaProperties maps human-named properties onto a collection schema
+// and merges the result into dst. A no-op when props is nil.
+func mergeSchemaProperties(dst, props map[string]any, schema map[string]PropertySchema) error {
+	if props == nil {
+		return nil
+	}
+	mapped, err := MapPropertiesToSchema(props, schema)
+	if err != nil {
+		return err
+	}
+	for k, v := range mapped {
+		dst[k] = v
+	}
+	return nil
+}
+
 // CreatePage creates a page under a page or database parent.
 func (b *Backend) CreatePage(ctx context.Context, params notion.CreatePageParams) (notion.PageCreateResult, error) {
 	empty := notion.PageCreateResult{}
@@ -56,14 +72,8 @@ func (b *Backend) CreatePage(ctx context.Context, params notion.CreatePageParams
 			return empty, fmt.Errorf("Could not resolve database: %s", params.ParentID)
 		}
 		parentTable, parentID = "collection", collection.ID
-		if params.Properties != nil {
-			mapped, err := MapPropertiesToSchema(params.Properties, collection.Schema)
-			if err != nil {
-				return empty, err
-			}
-			for k, v := range mapped {
-				v3Props[k] = v
-			}
+		if err := mergeSchemaProperties(v3Props, params.Properties, collection.Schema); err != nil {
+			return empty, err
 		}
 	} else {
 		parentTable, parentID = "block", params.ParentID
@@ -136,12 +146,8 @@ func (b *Backend) UpdatePage(ctx context.Context, params notion.UpdatePageParams
 			if collection, ok := resp.RecordMap.GetCollection(block.ParentID); ok {
 				schema = collection.Schema
 			}
-			mapped, err := MapPropertiesToSchema(params.Properties, schema)
-			if err != nil {
+			if err := mergeSchemaProperties(v3Props, params.Properties, schema); err != nil {
 				return empty, err
-			}
-			for k, v := range mapped {
-				v3Props[k] = v
 			}
 		}
 	}
