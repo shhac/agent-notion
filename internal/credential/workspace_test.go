@@ -2,7 +2,9 @@ package credential
 
 import (
 	"errors"
+	"fmt"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/shhac/agent-notion/internal/config"
@@ -10,21 +12,32 @@ import (
 
 // fakeStore is an in-memory KeychainStore. failSet makes every Set fail so
 // tests can exercise the plaintext-config fallback.
+//
+// mu guards data because the concurrency tests below drive one store from
+// many goroutines. A real OS keychain is safe under concurrent access; without
+// the mutex the race detector would flag this double rather than the code
+// under test.
 type fakeStore struct {
-	data    map[string]string
-	failSet bool
+	mu          sync.Mutex
+	data        map[string]string
+	failSet     bool
+	unavailable bool
 }
 
 func newFakeStore() *fakeStore { return &fakeStore{data: map[string]string{}} }
 
-func (f *fakeStore) Available() bool { return true }
+func (f *fakeStore) Available() bool { return !f.unavailable }
 
 func (f *fakeStore) Get(account string) (string, bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	v, ok := f.data[account]
 	return v, ok
 }
 
 func (f *fakeStore) Set(account, secret string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	if f.failSet {
 		return errors.New("keychain unavailable")
 	}
@@ -33,11 +46,15 @@ func (f *fakeStore) Set(account, secret string) error {
 }
 
 func (f *fakeStore) Delete(account string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	delete(f.data, account)
 	return nil
 }
 
 func (f *fakeStore) DeleteAll() error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	f.data = map[string]string{}
 	return nil
 }
@@ -321,5 +338,89 @@ func mustStore(t *testing.T, alias string, ws config.Workspace, kc KeychainStore
 	t.Helper()
 	if _, err := StoreWorkspace(alias, ws, kc); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// Concurrent logins must not lose each other's workspaces.
+//
+// This is the failure that matters most here: placeTokens has already put the
+// secrets in the keychain by the time config.json is written, so a workspace
+// entry lost to a racing writer strands a live token — 'auth workspace list'
+// cannot show it and 'auth logout' cannot remove it, because both look the
+// alias up in config first.
+func TestConcurrentStoreWorkspaceDoesNotLoseEntries(t *testing.T) {
+	isolateConfig(t)
+	kc := newFakeStore()
+
+	const writers = 20
+	var wg sync.WaitGroup
+	for i := range writers {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			alias := fmt.Sprintf("space-%02d", i)
+			if _, err := StoreWorkspace(alias, testWorkspace(fmt.Sprintf("ws-%02d", i), alias), kc); err != nil {
+				t.Errorf("StoreWorkspace(%s): %v", alias, err)
+			}
+		}(i)
+	}
+	wg.Wait()
+
+	cfg := config.Read()
+	if len(cfg.Workspaces) != writers {
+		t.Fatalf("%d of %d concurrent StoreWorkspace calls survived — updates were lost", len(cfg.Workspaces), writers)
+	}
+	for i := range writers {
+		alias := fmt.Sprintf("space-%02d", i)
+		if _, ok := cfg.Workspaces[alias]; !ok {
+			t.Errorf("%s was lost from config.json, stranding its keychain token", alias)
+		}
+	}
+}
+
+// Concurrent OAuth token refreshes must all land.
+//
+// Every invocation that finds an expired token refreshes it, so this path runs
+// far more often than login does. A lost refresh write leaves config pointing
+// at the previous refresh token, which Notion has already rotated away — the
+// next invocation presents a stale token and the user is asked to log in again.
+func TestConcurrentUpdateWorkspaceTokensDoesNotLoseRefreshes(t *testing.T) {
+	isolateConfig(t)
+	// No keychain, so the refreshed tokens land in config.json as plaintext
+	// and a lost write is visible in the file rather than masked by the
+	// placeholder every workspace would otherwise share.
+	kc := newFakeStore()
+	kc.unavailable = true
+
+	const writers = 20
+	for i := range writers {
+		alias := fmt.Sprintf("space-%02d", i)
+		mustStore(t, alias, testWorkspace(fmt.Sprintf("ws-%02d", i), alias), kc)
+	}
+
+	var wg sync.WaitGroup
+	for i := range writers {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			alias := fmt.Sprintf("space-%02d", i)
+			access := fmt.Sprintf("ntn_refreshed_%02d", i)
+			if err := UpdateWorkspaceTokens(alias, access, "", kc); err != nil {
+				t.Errorf("UpdateWorkspaceTokens(%s): %v", alias, err)
+			}
+		}(i)
+	}
+	wg.Wait()
+
+	cfg := config.Read()
+	if len(cfg.Workspaces) != writers {
+		t.Fatalf("config holds %d of %d workspaces after concurrent refreshes", len(cfg.Workspaces), writers)
+	}
+	for i := range writers {
+		alias := fmt.Sprintf("space-%02d", i)
+		want := fmt.Sprintf("ntn_refreshed_%02d", i)
+		if got := cfg.Workspaces[alias].AccessToken; got != want {
+			t.Errorf("%s access token = %q, want %q — a refresh was lost", alias, got, want)
+		}
 	}
 }

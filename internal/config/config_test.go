@@ -1,8 +1,11 @@
 package config
 
 import (
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 )
 
@@ -109,5 +112,121 @@ func TestWriteThenReadRoundTrips(t *testing.T) {
 	}
 	if perm := info.Mode().Perm(); perm != 0o600 {
 		t.Errorf("config mode = %o, want 600", perm)
+	}
+}
+
+// Concurrent Update calls must not lose each other's entries.
+//
+// Before Update existed, every writer did Read() -> mutate -> Write() out of
+// three separate calls. Two concurrent CLI invocations each built their write
+// from a snapshot taken before the other landed, so all but the last were
+// erased.
+func TestConcurrentUpdatesDoNotLoseEntries(t *testing.T) {
+	isolate(t)
+
+	const writers = 20
+	var wg sync.WaitGroup
+	for i := range writers {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			alias := fmt.Sprintf("space-%02d", i)
+			err := Update(func(c *Config) error {
+				if c.Workspaces == nil {
+					c.Workspaces = map[string]Workspace{}
+				}
+				c.Workspaces[alias] = Workspace{
+					WorkspaceID: fmt.Sprintf("ws-%02d", i),
+					BotID:       fmt.Sprintf("bot-%02d", i),
+					AccessToken: KeychainPlaceholder,
+				}
+				return nil
+			})
+			if err != nil {
+				t.Errorf("Update(%s): %v", alias, err)
+			}
+		}(i)
+	}
+	wg.Wait()
+
+	got := Read()
+	if len(got.Workspaces) != writers {
+		t.Fatalf("%d of %d concurrent updates survived — updates were lost", len(got.Workspaces), writers)
+	}
+	for i := range writers {
+		alias := fmt.Sprintf("space-%02d", i)
+		if _, ok := got.Workspaces[alias]; !ok {
+			t.Errorf("%s was lost from config.json", alias)
+		}
+	}
+}
+
+// A settings write and an auth write touch disjoint parts of one document, so
+// each must preserve what the other just wrote.
+func TestConcurrentSettingsAndWorkspaceWritesCoexist(t *testing.T) {
+	isolate(t)
+
+	const writers = 20
+	var wg sync.WaitGroup
+	for i := range writers {
+		wg.Add(2)
+		go func(i int) {
+			defer wg.Done()
+			alias := fmt.Sprintf("space-%02d", i)
+			err := Update(func(c *Config) error {
+				if c.Workspaces == nil {
+					c.Workspaces = map[string]Workspace{}
+				}
+				c.Workspaces[alias] = Workspace{WorkspaceID: fmt.Sprintf("ws-%02d", i)}
+				return nil
+			})
+			if err != nil {
+				t.Errorf("Update(%s): %v", alias, err)
+			}
+		}(i)
+		go func(i int) {
+			defer wg.Done()
+			if err := UpdateSettings(func(s *Settings) { s.PageSize = 1 + i%100 }); err != nil {
+				t.Errorf("UpdateSettings: %v", err)
+			}
+		}(i)
+	}
+	wg.Wait()
+
+	got := Read()
+	if len(got.Workspaces) != writers {
+		t.Fatalf("%d of %d workspaces survived alongside the settings writes", len(got.Workspaces), writers)
+	}
+	if got.Settings == nil || got.Settings.PageSize == 0 {
+		t.Error("settings were lost under concurrent workspace writes")
+	}
+}
+
+// Update must not persist anything when the callback returns ErrSkipWrite, and
+// must not report that as a failure — the deliberate no-op paths
+// (SetDefaultWorkspace on an unknown alias, a refresh for a workspace that has
+// since been removed) depend on it.
+func TestUpdateSkipWriteLeavesFileUntouched(t *testing.T) {
+	path := isolate(t)
+
+	if err := Update(func(c *Config) error {
+		c.DefaultWorkspace = "acme"
+		return ErrSkipWrite
+	}); err != nil {
+		t.Fatalf("ErrSkipWrite should not surface as an error: %v", err)
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Errorf("config.json should not have been created, stat err = %v", err)
+	}
+
+	sentinel := errors.New("validation failed")
+	if err := Update(func(c *Config) error {
+		c.DefaultWorkspace = "acme"
+		return sentinel
+	}); !errors.Is(err, sentinel) {
+		t.Errorf("Update error = %v, want %v", err, sentinel)
+	}
+	if got := Read().DefaultWorkspace; got != "" {
+		t.Errorf("aborted update persisted %q", got)
 	}
 }

@@ -16,8 +16,6 @@ type KeychainWriter interface {
 // the keychain when available (config holds the placeholder), otherwise into
 // config.json. It returns "keychain" or "config".
 func StoreV3Session(sess config.V3Session, kc KeychainWriter) (string, error) {
-	cfg := config.Read()
-
 	storage := "config"
 	if kc != nil && kc.Available() {
 		if err := kc.Set(v3TokenAccount, sess.TokenV2); err == nil {
@@ -26,8 +24,10 @@ func StoreV3Session(sess config.V3Session, kc KeychainWriter) (string, error) {
 		}
 	}
 
-	cfg.V3 = &sess
-	if err := config.Write(cfg); err != nil {
+	if err := config.Update(func(cfg *config.Config) error {
+		cfg.V3 = &sess
+		return nil
+	}); err != nil {
 		return "", err
 	}
 	return storage, nil

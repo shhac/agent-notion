@@ -7,6 +7,7 @@
 package config
 
 import (
+	"errors"
 	"path/filepath"
 
 	"github.com/shhac/lib-agent-cli/creds"
@@ -123,4 +124,47 @@ func Read() Config {
 
 // Write saves config.json (0600, indented, trailing newline — creds.Store
 // matches the TS writeConfig byte-for-byte).
+//
+// Write replaces the whole document, so it is only safe for a caller that owns
+// every field it is writing (a full reset). Anything that reads the current
+// config, changes part of it, and writes it back must use Update instead — see
+// the race described there.
 func Write(c Config) error { return store().Save(c) }
+
+// ErrSkipWrite lets an Update callback decline to persist anything without the
+// caller seeing a failure — for the paths that deliberately do nothing when
+// their target is missing (SetDefaultWorkspace on an unknown alias,
+// UpdateWorkspaceTokens on a workspace that has since been removed).
+var ErrSkipWrite = errors.New("config: skip write")
+
+// Update applies mutate to the config under ONE exclusive lock spanning the
+// read, the mutation, and the write.
+//
+// config.json holds every workspace's credential record, so a Read → mutate →
+// Write built out of separate calls loses updates: two concurrent invocations
+// each start from a snapshot taken before the other landed, and the second
+// write erases the first. Measured with twenty concurrent writers, one
+// survived. For entries that only point at secrets held in the OS keychain
+// that is worse than a lost write — the token stays in the keychain with
+// nothing referencing it, so the CLI can no longer list, use, or revoke it.
+//
+// The load has to stay inside the lock, which is why this wraps WithLock rather
+// than using creds.Store.Update: Read deliberately tolerates a corrupt file by
+// yielding an empty Config (matching the retired TS readConfig), and Update's
+// own Load would surface the unmarshal error instead.
+//
+// Returning an error from mutate aborts without writing; returning ErrSkipWrite
+// aborts without writing and without an error.
+func Update(mutate func(c *Config) error) error {
+	err := store().WithLock(func() error {
+		c := Read()
+		if err := mutate(&c); err != nil {
+			return err
+		}
+		return Write(c)
+	})
+	if errors.Is(err, ErrSkipWrite) {
+		return nil
+	}
+	return err
+}

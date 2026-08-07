@@ -17,10 +17,31 @@ func ReadSettings() Settings {
 // objects (and the whole `settings` key) so a fully-cleared configuration
 // leaves no empty scaffolding behind — matching how the TS dropped settings on
 // a full reset.
+//
+// The rest of the document is preserved from a read taken inside the write
+// lock, so a settings write concurrent with an auth write cannot drop the
+// workspace the other one just added.
 func WriteSettings(s Settings) error {
-	c := Read()
-	c.Settings = pruneSettings(s)
-	return Write(c)
+	return Update(func(c *Config) error {
+		c.Settings = pruneSettings(s)
+		return nil
+	})
+}
+
+// UpdateSettings applies mutate to the persisted settings and saves the result,
+// with the read and the write under one lock. `config set page_size` and
+// `config set max_depth` running at once would otherwise each start from the
+// same snapshot and one of the two values would be lost.
+func UpdateSettings(mutate func(s *Settings)) error {
+	return Update(func(c *Config) error {
+		s := Settings{}
+		if c.Settings != nil {
+			s = *c.Settings
+		}
+		mutate(&s)
+		c.Settings = pruneSettings(s)
+		return nil
+	})
 }
 
 // pruneSettings drops empty truncation/ai sub-objects and returns nil when no

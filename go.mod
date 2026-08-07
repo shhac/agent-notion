@@ -4,7 +4,7 @@ go 1.26
 
 require (
 	github.com/shhac/lib-agent-browsercookies v0.2.0
-	github.com/shhac/lib-agent-cli v0.22.1
+	github.com/shhac/lib-agent-cli v0.23.0
 	github.com/shhac/lib-agent-mcp v0.23.1
 	github.com/shhac/lib-agent-output v0.12.0
 	github.com/spf13/cobra v1.10.2

@@ -18,13 +18,14 @@ func StoreOAuthConfig(clientID, clientSecret string, kc KeychainStore) (string, 
 		storage = "keychain"
 	}
 
-	cfg := config.Read()
-	cfg.OAuth = &config.OAuthConfig{
-		ClientID:     clientID,
-		ClientSecret: clientSecret,
-		RedirectURI:  DefaultRedirectURI,
-	}
-	if err := config.Write(cfg); err != nil {
+	if err := config.Update(func(cfg *config.Config) error {
+		cfg.OAuth = &config.OAuthConfig{
+			ClientID:     clientID,
+			ClientSecret: clientSecret,
+			RedirectURI:  DefaultRedirectURI,
+		}
+		return nil
+	}); err != nil {
 		return "", err
 	}
 	return storage, nil

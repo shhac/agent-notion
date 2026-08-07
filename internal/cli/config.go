@@ -37,14 +37,10 @@ func configKeys() []libcli.ConfigKey {
 				if err != nil || n < 1 || n > 100 {
 					return fmt.Errorf("Invalid value: %s. Must be an integer between 1 and 100 (Notion API max).", v)
 				}
-				s := config.ReadSettings()
-				s.PageSize = n
-				return config.WriteSettings(s)
+				return config.UpdateSettings(func(s *config.Settings) { s.PageSize = n })
 			},
 			Unset: func() error {
-				s := config.ReadSettings()
-				s.PageSize = 0
-				return config.WriteSettings(s)
+				return config.UpdateSettings(func(s *config.Settings) { s.PageSize = 0 })
 			},
 		},
 		{
@@ -63,14 +59,10 @@ func configKeys() []libcli.ConfigKey {
 				if err != nil || n < 1 {
 					return fmt.Errorf("Invalid value: %s. Must be a positive integer; unset the key for no limit.", v)
 				}
-				s := config.ReadSettings()
-				s.MaxDepth = n
-				return config.WriteSettings(s)
+				return config.UpdateSettings(func(s *config.Settings) { s.MaxDepth = n })
 			},
 			Unset: func() error {
-				s := config.ReadSettings()
-				s.MaxDepth = 0
-				return config.WriteSettings(s)
+				return config.UpdateSettings(func(s *config.Settings) { s.MaxDepth = 0 })
 			},
 		},
 		{
@@ -90,19 +82,19 @@ func configKeys() []libcli.ConfigKey {
 				if err != nil || n < 1 {
 					return fmt.Errorf("Invalid value: %s. Must be a positive integer; unset the key for the default.", v)
 				}
-				s := config.ReadSettings()
-				if s.Truncation == nil {
-					s.Truncation = &config.Truncation{}
-				}
-				s.Truncation.MaxLength = n
-				return config.WriteSettings(s)
+				return config.UpdateSettings(func(s *config.Settings) {
+					if s.Truncation == nil {
+						s.Truncation = &config.Truncation{}
+					}
+					s.Truncation.MaxLength = n
+				})
 			},
 			Unset: func() error {
-				s := config.ReadSettings()
-				if s.Truncation != nil {
-					s.Truncation.MaxLength = 0
-				}
-				return config.WriteSettings(s)
+				return config.UpdateSettings(func(s *config.Settings) {
+					if s.Truncation != nil {
+						s.Truncation.MaxLength = 0
+					}
+				})
 			},
 		},
 		{
@@ -120,19 +112,19 @@ func configKeys() []libcli.ConfigKey {
 				if model == "" {
 					return errors.New("Model name cannot be empty. Use 'ai model list' to see available models.")
 				}
-				s := config.ReadSettings()
-				if s.AI == nil {
-					s.AI = &config.AISettings{}
-				}
-				s.AI.DefaultModel = model
-				return config.WriteSettings(s)
+				return config.UpdateSettings(func(s *config.Settings) {
+					if s.AI == nil {
+						s.AI = &config.AISettings{}
+					}
+					s.AI.DefaultModel = model
+				})
 			},
 			Unset: func() error {
-				s := config.ReadSettings()
-				if s.AI != nil {
-					s.AI.DefaultModel = ""
-				}
-				return config.WriteSettings(s)
+				return config.UpdateSettings(func(s *config.Settings) {
+					if s.AI != nil {
+						s.AI.DefaultModel = ""
+					}
+				})
 			},
 		},
 	}

@@ -34,15 +34,19 @@ func refreshTokenAccount(alias string) string { return "refresh_token:" + alias 
 func StoreWorkspace(alias string, ws config.Workspace, kc KeychainStore) (string, error) {
 	ws.AccessToken, ws.RefreshToken = placeTokens(alias, ws.AccessToken, ws.RefreshToken, kc)
 
-	cfg := config.Read()
-	if cfg.Workspaces == nil {
-		cfg.Workspaces = map[string]config.Workspace{}
-	}
-	cfg.Workspaces[alias] = ws
-	if cfg.DefaultWorkspace == "" {
-		cfg.DefaultWorkspace = alias
-	}
-	if err := config.Write(cfg); err != nil {
+	// The config write is the step that must not race: by now the keychain
+	// holds the secrets, so an entry lost to a concurrent writer leaves them
+	// referenced by nothing.
+	if err := config.Update(func(cfg *config.Config) error {
+		if cfg.Workspaces == nil {
+			cfg.Workspaces = map[string]config.Workspace{}
+		}
+		cfg.Workspaces[alias] = ws
+		if cfg.DefaultWorkspace == "" {
+			cfg.DefaultWorkspace = alias
+		}
+		return nil
+	}); err != nil {
 		return "", err
 	}
 	return storageKind(ws.AccessToken), nil
@@ -86,31 +90,33 @@ func storageKind(placedAccessToken string) string {
 // reassigning the default (alphabetically first survivor) when it pointed at
 // the removed alias.
 func RemoveWorkspace(alias string, kc KeychainStore) error {
-	cfg := config.Read()
-	if _, ok := cfg.Workspaces[alias]; !ok {
-		return unknownWorkspaceError(alias, cfg)
-	}
+	return config.Update(func(cfg *config.Config) error {
+		if _, ok := cfg.Workspaces[alias]; !ok {
+			return unknownWorkspaceError(alias, *cfg)
+		}
 
-	if kc != nil {
-		_ = kc.Delete(accessTokenAccount(alias))
-		_ = kc.Delete(refreshTokenAccount(alias))
-	}
+		if kc != nil {
+			_ = kc.Delete(accessTokenAccount(alias))
+			_ = kc.Delete(refreshTokenAccount(alias))
+		}
 
-	delete(cfg.Workspaces, alias)
-	if cfg.DefaultWorkspace == alias {
-		cfg.DefaultWorkspace = firstAlias(cfg.Workspaces)
-	}
-	return config.Write(cfg)
+		delete(cfg.Workspaces, alias)
+		if cfg.DefaultWorkspace == alias {
+			cfg.DefaultWorkspace = firstAlias(cfg.Workspaces)
+		}
+		return nil
+	})
 }
 
 // SetDefaultWorkspace points the default at an existing alias.
 func SetDefaultWorkspace(alias string) error {
-	cfg := config.Read()
-	if _, ok := cfg.Workspaces[alias]; !ok {
-		return unknownWorkspaceError(alias, cfg)
-	}
-	cfg.DefaultWorkspace = alias
-	return config.Write(cfg)
+	return config.Update(func(cfg *config.Config) error {
+		if _, ok := cfg.Workspaces[alias]; !ok {
+			return unknownWorkspaceError(alias, *cfg)
+		}
+		cfg.DefaultWorkspace = alias
+		return nil
+	})
 }
 
 // ClearAll wipes every keychain entry under the service and resets the config
@@ -127,39 +133,41 @@ func ClearAll(kc KeychainStore) error {
 // StoreWorkspace (including partial-failure cleanup, which this variant
 // previously lacked). A missing workspace is a silent no-op, matching the TS.
 func UpdateWorkspaceTokens(alias, accessToken, refreshToken string, kc KeychainStore) error {
-	cfg := config.Read()
-	ws, ok := cfg.Workspaces[alias]
-	if !ok {
-		return nil
-	}
+	return config.Update(func(cfg *config.Config) error {
+		ws, ok := cfg.Workspaces[alias]
+		if !ok {
+			return config.ErrSkipWrite
+		}
 
-	access, refresh := placeTokens(alias, accessToken, refreshToken, kc)
-	ws.AccessToken = access
-	if refreshToken != "" {
-		ws.RefreshToken = refresh
-	}
-	cfg.Workspaces[alias] = ws
-	return config.Write(cfg)
+		access, refresh := placeTokens(alias, accessToken, refreshToken, kc)
+		ws.AccessToken = access
+		if refreshToken != "" {
+			ws.RefreshToken = refresh
+		}
+		cfg.Workspaces[alias] = ws
+		return nil
+	})
 }
 
 // ClearWorkspaceTokens drops a workspace's tokens (keychain + config) without
 // removing the workspace record, marking it as needing re-authentication.
 func ClearWorkspaceTokens(alias string, kc KeychainStore) error {
-	cfg := config.Read()
-	ws, ok := cfg.Workspaces[alias]
-	if !ok {
+	return config.Update(func(cfg *config.Config) error {
+		ws, ok := cfg.Workspaces[alias]
+		if !ok {
+			return config.ErrSkipWrite
+		}
+
+		if kc != nil {
+			_ = kc.Delete(accessTokenAccount(alias))
+			_ = kc.Delete(refreshTokenAccount(alias))
+		}
+
+		ws.AccessToken = ""
+		ws.RefreshToken = ""
+		cfg.Workspaces[alias] = ws
 		return nil
-	}
-
-	if kc != nil {
-		_ = kc.Delete(accessTokenAccount(alias))
-		_ = kc.Delete(refreshTokenAccount(alias))
-	}
-
-	ws.AccessToken = ""
-	ws.RefreshToken = ""
-	cfg.Workspaces[alias] = ws
-	return config.Write(cfg)
+	})
 }
 
 var nonAliasChars = regexp.MustCompile(`[^a-z0-9]+`)
