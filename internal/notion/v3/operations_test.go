@@ -237,6 +237,13 @@ func TestUpdatePropertyOps(t *testing.T) {
 		!reflect.DeepEqual(ops[1].Path, []string{"properties", "title"}) {
 		t.Errorf("paths = %v, %v", ops[0].Path, ops[1].Path)
 	}
+	want := map[string]any{"primitiveOp": map[string]any{"command": "set", "args": NewRichText("Done")}}
+	if ops[0].Command != "updateBlockPropertyValue" || !reflect.DeepEqual(ops[0].Args, want) {
+		t.Errorf("non-title property op = %+v", ops[0])
+	}
+	if ops[1].Command != "set" {
+		t.Errorf("title op = %+v", ops[1])
+	}
 	if ops[2].Command != "update" {
 		t.Errorf("ops[2] = %+v", ops[2])
 	}

@@ -113,6 +113,7 @@ agent-notion page create --parent <db-id> --title "Task" --properties '{"Status"
 agent-notion page create --parent <id> --title "Notes" --icon "📝"
 agent-notion page update <page-id> --title "Updated Title"          # at least one of --title/--properties/--icon
 agent-notion page update <page-id> --properties '{"Status":"Done"}' --icon "✅"
+agent-notion page update <page-id> --properties '{"Due":"2026-03-01"}'     # v3 dates: "YYYY-MM-DD" or {"start","end"}
 agent-notion page trash <page-id> --yes                             # move to Trash (recoverable; destructive)
 agent-notion page restore <page-id>                                 # restore from Trash
 agent-notion page archive <page-id> --yes                           # real Archive (v3-only; destructive)

@@ -433,6 +433,7 @@ GET
 CREATE
   page create --parent <id> --title <title> [--properties <json>] [--icon <emoji>]
   Database parent: page create --parent <db-id> --title "New Task" --properties '{"Status":"Todo","Priority":"High"}'
+  Dates (desktop-session v3 backend): "YYYY-MM-DD" or {"start":"YYYY-MM-DD","end":"YYYY-MM-DD"}.
 
 UPDATE
   page update <page-id> [--title <title>] [--properties <json>] [--icon <emoji>]
