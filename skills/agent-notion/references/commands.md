@@ -138,3 +138,8 @@ Model resolution: `--model` flag > `config ai.default_model` > API default.
 | boolean   | `{ checkbox: value }`               | `"Archived": true`         |
 | array     | `{ multi_select: [{ name }...] }`   | `"Tags": ["a", "b"]`       |
 | object    | Passed through as Notion API format | `"Date": { "date": {...}}` |
+
+That table is the official API. On a desktop session (v3) values are encoded
+by the property's schema type instead, and a date takes `"YYYY-MM-DD"` or
+`{"start":"YYYY-MM-DD","end":"YYYY-MM-DD"}` (no times). Relation, people, and
+files properties cannot be written on v3 — use the official API for those.

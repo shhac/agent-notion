@@ -77,7 +77,8 @@ agent-notion database query <database-id>          # rows (one NDJSON record eac
 ```bash
 agent-notion page create --parent <id> --title "New Page"
 agent-notion page update <page-id> --properties '{"Status":"Done"}'
-agent-notion page update <page-id> --properties '{"Due":"2026-03-01"}'
+agent-notion page update <page-id> --properties '{"Due":"2026-03-01"}'                      # date, desktop session (v3); or {"start","end"}
+agent-notion page update <page-id> --properties '{"Due":{"date":{"start":"2026-03-01"}}}'  # date, official API
 agent-notion block append <page-id> --content "## New Section\n\nContent here."
 agent-notion block update <block-id> --content "Updated text"
 agent-notion block delete <block-id> --yes
