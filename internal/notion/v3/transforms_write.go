@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // BuildPropertyValue converts a property value to v3 rich text based on its
@@ -32,8 +33,7 @@ func BuildPropertyValue(value any, schemaType string) (RichText, error) {
 		}
 		return NewRichText("No"), nil
 	case "date":
-		return nil, fmt.Errorf(`Property type "date" requires v3 decoration format (‣ with "d" decoration). ` +
-			`Use the official API backend for date properties, or pass pre-formatted v3 rich text.`)
+		return buildDateValue(value)
 	case "relation":
 		return nil, fmt.Errorf(`Property type "relation" requires v3 decoration format (‣ with "p" decoration). ` +
 			`Use the official API backend for relation properties, or pass pre-formatted v3 rich text.`)
@@ -46,6 +46,32 @@ func BuildPropertyValue(value any, schemaType string) (RichText, error) {
 	default:
 		return NewRichText(jsStringOr(value, "")), nil
 	}
+}
+
+// buildDateValue encodes "YYYY-MM-DD" or {"start","end"} as a v3 date mention.
+func buildDateValue(value any) (RichText, error) {
+	var start, end string
+	switch v := value.(type) {
+	case string:
+		start = v
+	case map[string]any:
+		start, _ = v["start"].(string)
+		end, _ = v["end"].(string)
+	}
+	if !isISODate(start) || (end != "" && !isISODate(end)) {
+		return nil, fmt.Errorf(`Property type "date" takes "YYYY-MM-DD" or {"start":"YYYY-MM-DD","end":"YYYY-MM-DD"}, got %v.`, value)
+	}
+	mention := map[string]any{"type": "date", "start_date": start}
+	if end != "" {
+		mention["type"] = "daterange"
+		mention["end_date"] = end
+	}
+	return RichText{{Text: "‣", Decorations: []Decoration{{Type: "d", Args: []any{mention}}}}}, nil
+}
+
+func isISODate(s string) bool {
+	_, err := time.Parse(time.DateOnly, s)
+	return err == nil
 }
 
 // MapPropertiesToSchema maps human-readable property names to schema-ID-keyed

@@ -2,6 +2,7 @@ package v3
 
 import (
 	"encoding/json"
+	"fmt"
 	"reflect"
 	"testing"
 
@@ -946,11 +947,41 @@ func TestBuildPropertyValue(t *testing.T) {
 		eq(t, got, NewRichText("A,B"))
 	})
 
-	t.Run("date errors", func(t *testing.T) {
-		if _, err := BuildPropertyValue("2024-01-01", "date"); err == nil {
-			t.Error("expected error for date type")
+	t.Run("date becomes a date mention", func(t *testing.T) {
+		got, err := BuildPropertyValue("2024-01-01", "date")
+		if err != nil {
+			t.Fatal(err)
 		}
+		eq(t, got, RichText{{Text: "‣", Decorations: []Decoration{{Type: "d", Args: []any{
+			map[string]any{"type": "date", "start_date": "2024-01-01"},
+		}}}}})
 	})
+
+	t.Run("date range becomes a daterange mention", func(t *testing.T) {
+		got, err := BuildPropertyValue(map[string]any{"start": "2024-01-01", "end": "2024-01-03"}, "date")
+		if err != nil {
+			t.Fatal(err)
+		}
+		eq(t, got, RichText{{Text: "‣", Decorations: []Decoration{{Type: "d", Args: []any{
+			map[string]any{"type": "daterange", "start_date": "2024-01-01", "end_date": "2024-01-03"},
+		}}}}})
+	})
+
+	t.Run("date round-trips through the reader", func(t *testing.T) {
+		got, err := BuildPropertyValue("2024-01-01", "date")
+		if err != nil {
+			t.Fatal(err)
+		}
+		eq(t, flattenDate(got, got.Plain()), map[string]any{"start": "2024-01-01", "end": nil})
+	})
+
+	for _, bad := range []any{"", "next tuesday", "2024-13-01", map[string]any{"end": "2024-01-01"}, map[string]any{"start": "2024-01-01", "end": "soon"}, 20240101} {
+		t.Run(fmt.Sprintf("date rejects %v", bad), func(t *testing.T) {
+			if _, err := BuildPropertyValue(bad, "date"); err == nil {
+				t.Errorf("expected an error for %v", bad)
+			}
+		})
+	}
 }
 
 func TestMapPropertiesToSchema(t *testing.T) {

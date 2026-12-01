@@ -306,12 +306,12 @@ func TestBackendUpdatePage(t *testing.T) {
 			t.Fatal(err)
 		}
 		statusOp := findOp(opsFromSave(t, s), func(op map[string]any) bool {
-			return opCmd(op) == "set" && opPath(op) == "properties.abc1"
+			return opCmd(op) == "updateBlockPropertyValue" && opPath(op) == "properties.abc1"
 		})
 		if statusOp == nil {
-			t.Fatal("status set op missing")
+			t.Fatal("status updateBlockPropertyValue op missing")
 		}
-		eq(t, statusOp["args"], rtv("Done"))
+		eq(t, statusOp["args"], map[string]any{"primitiveOp": map[string]any{"command": "set", "args": rtv("Done")}})
 	})
 
 	t.Run("only editMeta when nothing provided", func(t *testing.T) {

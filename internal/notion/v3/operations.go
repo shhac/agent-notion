@@ -34,6 +34,17 @@ func setOp(pointer Pointer, path []string, args any) Operation {
 	return Operation{Pointer: pointer, Path: path, Command: "set", Args: args}
 }
 
+// blockPropertyValueOp writes one non-title block property. Notion rejects a plain
+// set op there since Sep 2026: https://github.com/benzstuuuuu/npy-mcp/issues/17
+func blockPropertyValueOp(pointer Pointer, key string, value any) Operation {
+	return Operation{
+		Pointer: pointer,
+		Path:    []string{"properties", key},
+		Command: "updateBlockPropertyValue",
+		Args:    map[string]any{"primitiveOp": map[string]any{"command": "set", "args": value}},
+	}
+}
+
 // updateOp shallow-merges args into the record root.
 func updateOp(pointer Pointer, args any) Operation {
 	return Operation{Pointer: pointer, Path: []string{}, Command: "update", Args: args}
@@ -260,14 +271,18 @@ type UpdatePropertyParams struct {
 	Format     map[string]any
 }
 
-// UpdatePropertyOps builds path-based set operations for each property and
-// format key (in sorted key order — the TS relied on object insertion order).
+// UpdatePropertyOps builds one operation per property and format key (in
+// sorted key order — the TS relied on object insertion order).
 func UpdatePropertyOps(p UpdatePropertyParams, now time.Time) []Operation {
 	bp := blockPtr(p.ID, p.SpaceID)
 	var ops []Operation
 
 	for _, key := range sortedKeys(p.Properties) {
-		ops = append(ops, setOp(bp, []string{"properties", key}, p.Properties[key]))
+		if key == "title" {
+			ops = append(ops, setOp(bp, []string{"properties", key}, p.Properties[key]))
+			continue
+		}
+		ops = append(ops, blockPropertyValueOp(bp, key, p.Properties[key]))
 	}
 	for _, key := range sortedKeys(p.Format) {
 		ops = append(ops, setOp(bp, []string{"format", key}, p.Format[key]))
